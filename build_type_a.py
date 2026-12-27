@@ -172,7 +172,12 @@ def main(argv: list[str] | None = None) -> int:
             None,
         )
         if improved_label:
-            print(f"  Verification : [MATCH] Improved Type A {improved_label} (pending on-camera verification)")
+            status = (
+                "hardware-verified on X-E3 1.32 Type A"
+                if improved_label == "v2_v48_type_a"
+                else "pending on-camera verification"
+            )
+            print(f"  Verification : [MATCH] Improved Type A {improved_label} ({status})")
     return 0
 
 

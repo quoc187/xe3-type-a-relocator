@@ -42,7 +42,7 @@ python3 build_type_a.py \
 
 ## Expected Output Checksums
 
-Improved branch outputs (current `build_type_a.py`; deterministic — pending on-camera verification of the fixes below):
+Improved branch outputs (current `build_type_a.py`; deterministic). **V2 improved is hardware-verified on a physical Fujifilm X-E3 1.32 Type A (Zero-Flash SD→RAM).** V3 improved remains pending on-camera verification:
 
 | File (Type A) | Size | CRC32 (`body[0x80:]`) | SHA-256 |
 |---|---:|---|---|
@@ -117,7 +117,9 @@ Extracted from the Master Partition Table (`0x00120100` / `0x00120220`, `+0x54` 
 - **Verified on physical Fujifilm X-E3 1.32 Type A (Zero-Flash SD→RAM) — baseline `6598e18` outputs only:**
   - Both V2 (v48) and V3 (v132) Type A boot cleanly, generate `SETTINGS.JSN`, display FujiMod menus, and open/operate the graphical **`TONE CURVE`** screen without freezing.
   - Power-off or SD card removal cleanly restores stock firmware 1.32.
-- **Improved outputs on this branch (`type-a-extra-fixes`):** differ from the verified baseline only in the 2 patch-site addresses and 14 sentinel pointer cells described above; they are pending on-camera verification.
+- **Improved outputs on this branch (`type-a-extra-fixes`):** differ from the verified baseline only in the 2 patch-site addresses and 14 sentinel pointer cells described above.
+  - **V2 improved (`ec965532…`): verified booting on a physical Fujifilm X-E3 1.32 Type A (Zero-Flash SD→RAM) in a hardware test.**
+  - **V3 improved (`d3346c59…`): pending on-camera verification.**
 - **Untested / community testing welcome:**
   - Not all 39 individual V3 mods (e.g., full Wi-Fi/LAN Gallery flows or extended burst/CH-CL edge cases) have been exhaustively stress-tested on hardware yet.
 

@@ -77,6 +77,10 @@ CONFIG: dict[str, Any] = {
     # Verified "XpxT" struct header in mixed large segments whose +3/+4/+5 words are sec5_osd pointers
     "XPXT_STRUCT_MAGIC": 0x54787058,
     "XPXT_OSD_PTR_WORD_OFFSETS": (3, 4, 5),
+    # Sentinel word bounding descriptor structs in mixed large segments: [..., 0, ptr, 0xfffffffe, ...]
+    "LARGE_SEG_SENTINEL_WORD": 0xFFFFFFFE,
+    # Wider opcode-masked windows tried when the 10+10 context is ambiguous (e.g. duplicate thunk blocks)
+    "WIDE_MOVWT_WINDOWS": ((20, 20), (30, 30), (40, 40)),
     # Known non-pointer numeric constants in BSS range (e.g. FNV-1a prime, byte splat)
     "NON_POINTER_CONSTANTS": {0x00FFF893, 0x01000193, 0x01010101},
 }
@@ -314,10 +318,9 @@ class AddressOracle:
         words_a = self.ta.words(sname)
         widx_b = off_b // 4
 
-        windows = ((10, 10), (8, 8), (6, 6), (4, 8), (8, 4), (14, 14), (2, 10), (10, 2), (0, 8), (0, 6))
-        for pre, post in windows:
+        def scan_window(pre: int, post: int) -> list[int]:
             if widx_b - pre < 0 or widx_b + post > len(words_b):
-                continue
+                return []
             src_w = words_b[widx_b - pre : widx_b + post]
             masks = [sm.arm32_reloc_mask(w) for w in src_w]
             msrc = [w & m for w, m in zip(src_w, masks)]
@@ -326,7 +329,7 @@ class AddressOracle:
             lo_w = max(0, (off_b + search_lo_delta) // 4 - pre)
             hi_w = min(len(words_a) - plen, (off_b + search_hi_delta) // 4 - pre)
             if hi_w < lo_w:
-                continue
+                return []
 
             w0, m0 = msrc[0], masks[0]
             hits: list[int] = []
@@ -340,32 +343,53 @@ class AddressOracle:
                         break
                 if ok:
                     hits.append(va_a + (k + pre) * 4)
+            return hits
 
+        def pick_banded(hits: list[int], pre: int, post: int, prefix: str) -> tuple[int, str] | None:
+            if preferred_band is None or len(hits) <= 1:
+                return None
+            in_band = [h for h in hits if preferred_band[0] <= (h - addr_b) <= preferred_band[1]]
+            if len(in_band) == 1:
+                return in_band[0], f"{prefix}_band({pre}+{post})"
+            if len(in_band) > 1:
+                # Disambiguate identical tiny getters using their relocated literal pool word
+                lit_off_b = off_b + 24
+                if lit_off_b + 4 <= len(buf_b):
+                    lit_b = struct.unpack_from("<I", buf_b, lit_off_b)[0]
+                    if classify_type_b_addr(lit_b) == "sec2_bss":
+                        lit_a, _ = self.resolve(lit_b)
+                        lit_hits = [
+                            h for h in in_band
+                            if (h - va_a + 28) <= len(buf_a)
+                            and struct.unpack_from("<I", buf_a, h - va_a + 24)[0] == lit_a
+                        ]
+                        if len(lit_hits) == 1:
+                            return lit_hits[0], f"{prefix}_band_lit({pre}+{post})"
+                # Pick hit whose exact word at target matches if any
+                exact = [h for h in in_band if words_a[(h - va_a) // 4] == words_b[widx_b]]
+                if len(exact) == 1:
+                    return exact[0], f"{prefix}_band_exact({pre}+{post})"
+            return None
+
+        windows = ((10, 10), (8, 8), (6, 6), (4, 8), (8, 4), (14, 14), (2, 10), (10, 2), (0, 8), (0, 6))
+        for pre, post in windows:
+            hits = scan_window(pre, post)
             if len(hits) == 1:
                 return hits[0], f"masked_unique({pre}+{post})"
-            if len(hits) > 1 and preferred_band is not None:
-                in_band = [h for h in hits if preferred_band[0] <= (h - addr_b) <= preferred_band[1]]
-                if len(in_band) == 1:
-                    return in_band[0], f"masked_band({pre}+{post})"
-                if len(in_band) > 1:
-                    # Disambiguate identical tiny getters using their relocated literal pool word
-                    lit_off_b = off_b + 24
-                    if lit_off_b + 4 <= len(buf_b):
-                        lit_b = struct.unpack_from("<I", buf_b, lit_off_b)[0]
-                        if classify_type_b_addr(lit_b) == "sec2_bss":
-                            lit_a, _ = self.resolve(lit_b)
-                            lit_hits = [
-                                h for h in in_band
-                                if (h - va_a + 28) <= len(buf_a)
-                                and struct.unpack_from("<I", buf_a, h - va_a + 24)[0] == lit_a
-                            ]
-                            if len(lit_hits) == 1:
-                                return lit_hits[0], f"masked_band_lit({pre}+{post})"
-                    # Pick hit whose exact word at target matches if any
-                    exact = [h for h in in_band if words_a[(h - va_a) // 4] == words_b[widx_b]]
-                    if len(exact) == 1:
-                        return exact[0], f"masked_band_exact({pre}+{post})"
+            picked = pick_banded(hits, pre, post, "masked")
+            if picked is not None:
+                return picked
             if len(hits) > 1 and pre >= 10:
+                # Rescue duplicate matches (e.g. identical thunk blocks) with wider context windows
+                for wpre, wpost in CONFIG["WIDE_MOVWT_WINDOWS"]:
+                    wide_hits = scan_window(wpre, wpost)
+                    if not wide_hits:
+                        continue
+                    if len(wide_hits) == 1:
+                        return wide_hits[0], f"masked_wide({wpre}+{wpost})"
+                    picked = pick_banded(wide_hits, wpre, wpost, "masked_wide")
+                    if picked is not None:
+                        return picked
                 # Fallback: pick hit closest to expected offset
                 best = min(hits, key=lambda h: abs((h - va_a) - (addr_b - va_b)))
                 return best, f"masked_nearest({len(hits)})"
@@ -532,6 +556,7 @@ def relocate_fmpatch_bytes(
         "seg0_branches": {"checked": 0, "relocated": 0},
         "data_seg_pointers": {"checked": 0, "relocated": 0},
         "large_seg_ptr_tables": {"checked": 0, "relocated": 0},
+        "large_seg_sentinel_pointers": {"checked": 0, "relocated": 0},
         "unresolved_warnings": [],
     }
 
@@ -740,6 +765,33 @@ def relocate_fmpatch_bytes(
                     if val_a != val_b:
                         struct.pack_into("<I", out, s_file_off + (k + off) * 4, val_a)
                         report["large_seg_ptr_tables"]["relocated"] += 1
+
+            # Also relocate firmware pointers inside sentinel-terminated descriptor structs
+            # (preceded by 0 and followed by 0xfffffffe) that are not anchored by XpxT headers.
+            sentinel = CONFIG["LARGE_SEG_SENTINEL_WORD"]
+            for k in range(1, n_w - 1):
+                val_b = s_words[k]
+                if s_words[k - 1] != 0 or s_words[k + 1] != sentinel:
+                    continue
+                if (val_b & 3) != 0:
+                    continue
+                region = classify_type_b_addr(val_b)
+                if region is None or region == "sec1_bss":
+                    continue
+                # Skip words already relocated by the XpxT rule above.
+                if struct.unpack_from("<I", out, s_file_off + k * 4)[0] != val_b:
+                    continue
+                report["large_seg_sentinel_pointers"]["checked"] += 1
+                try:
+                    val_a, _ = oracle.resolve(val_b)
+                except ValueError as exc:
+                    report["unresolved_warnings"].append(
+                        f"seg[{s_idx}] sentinel+{k * 4:#x}: {exc}"
+                    )
+                    continue
+                if val_a != val_b:
+                    struct.pack_into("<I", out, s_file_off + k * 4, val_a)
+                    report["large_seg_sentinel_pointers"]["relocated"] += 1
             continue
 
         for k, val_b in enumerate(s_words):

@@ -42,11 +42,22 @@ python3 build_type_a.py \
 
 ## Expected Output Checksums
 
+Improved branch outputs (current `build_type_a.py`; deterministic — pending on-camera verification of the fixes below):
+
+| File (Type A) | Size | CRC32 (`body[0x80:]`) | SHA-256 |
+|---|---:|---|---|
+| `FMPATCH.BIN` — **V2 (v48) Type A improved** | `877,716` B | `0x2bd7c00a` | `ec96553208b59594ac247bde6695258fa4ef6ee1f8b9c1aea24d9a5ee3a137a8` |
+| `FMPATCH.BIN` — **V3 (v132) Type A improved** | `1,024,976` B | `0xeeb54248` | `d3346c590ad657c60bfd929eb402ab2192e3917a24e6bddb5cb9c283e34ab157` |
+
+Upstream baseline outputs (commit `6598e18`, hardware-verified as reported in upstream README):
+
 | File (Type A) | Size | CRC32 (`body[0x80:]`) | SHA-256 |
 |---|---:|---|---|
 | `ffboot.bin` (Type A, 12-word relocated) | `71,680` B | — | `506a60bb3b6f49720643892403d9c29e210c7c3b5689cc9aa1985fc8a8ad3aa1` |
-| `FMPATCH.BIN` — **V2 (v48) Type A** | `877,716` B | `0x558d3494` | `77d1a5764be4f882f511ae224b4318751ba87457ee52254d7c8818ff170fc054` |
-| `FMPATCH.BIN` — **V3 (v132) Type A** | `1,024,976` B | `0xa3ddf0d8` | `2155b08474631beb49f9e5546e4973368722deaa633cc2f33a6af64f920892fb` |
+| `FMPATCH.BIN` — **V2 (v48) Type A baseline** | `877,716` B | `0x558d3494` | `77d1a5764be4f882f511ae224b4318751ba87457ee52254d7c8818ff170fc054` |
+| `FMPATCH.BIN` — **V3 (v132) Type A baseline** | `1,024,976` B | `0xa3ddf0d8` | `2155b08474631beb49f9e5546e4973368722deaa633cc2f33a6af64f920892fb` |
+
+The improved outputs differ from the baseline by exactly 17 words (CRC + 2 FMBR patch-site addresses + 14 descriptor pointer cells).
 
 ---
 
@@ -96,15 +107,17 @@ Extracted from the Master Partition Table (`0x00120100` / `0x00120220`, `+0x54` 
 
 1. **Wide-gap `MOVW`/`MOVT` pairs (`-mlong-calls`):** Overlay/menu code separates `MOVW` and `MOVT` by up to 11 instructions (`MOVWT_MAX_GAP_INSNS = 32`), avoiding 6 missed `sec5_osd` references.
 2. **Register clobber & opposite-condition guards:** Tracks `Rd` overwrites and skips opposite ARM32 condition codes (`cond2 == cond1 ^ 1`, e.g. `MOVWNE`/`MOVWEQ`/`MOVTNE`) so `osd_image` (`0x02d3f458`) does not double-shift `0x02697cc8`.
-3. **Mixed large `.rodata`/asset segments (`> 64 KiB`):** Avoids corrupting packed `2×uint16` coordinates; only relocates the 3 `sec5_osd` pointers anchored by the `"XpxT"` (`0x54787058`) struct header.
+3. **Mixed large `.rodata`/asset segments (`> 64 KiB`):** Avoids corrupting packed `2×uint16` coordinates; relocates the 3 `sec5_osd` pointers anchored by the `"XpxT"` (`0x54787058`) struct header, plus aligned firmware pointers in sentinel-terminated descriptor structs (`[..., 0, ptr, 0xfffffffe, ...]`). The sentinel rule adds 14 missing OSD/UI/Wi-Fi pointer relocations in V2 rec45 and V3 rec55.
+4. **Duplicate thunk blocks / ambiguous opcode matches:** When the 10+10 opcode-masked context matches several identical thunk blocks, rescues with wider windows (20+20, 30+30, 40+40) before the nearest-offset fallback. This corrects FMBR patch records 213/214 in V2 and V3 from `0x1806944`/`0x1806948` to the matching Type A thunks `0x1803fdc`/`0x1803fe0`.
 
 ---
 
 ## Hardware Verification Status
 
-- **Verified on physical Fujifilm X-E3 1.32 Type A (Zero-Flash SD→RAM):**
+- **Verified on physical Fujifilm X-E3 1.32 Type A (Zero-Flash SD→RAM) — baseline `6598e18` outputs only:**
   - Both V2 (v48) and V3 (v132) Type A boot cleanly, generate `SETTINGS.JSN`, display FujiMod menus, and open/operate the graphical **`TONE CURVE`** screen without freezing.
   - Power-off or SD card removal cleanly restores stock firmware 1.32.
+- **Improved outputs on this branch (`type-a-extra-fixes`):** differ from the verified baseline only in the 2 patch-site addresses and 14 sentinel pointer cells described above; they are pending on-camera verification.
 - **Untested / community testing welcome:**
   - Not all 39 individual V3 mods (e.g., full Wi-Fi/LAN Gallery flows or extended burst/CH-CL edge cases) have been exhaustively stress-tested on hardware yet.
 

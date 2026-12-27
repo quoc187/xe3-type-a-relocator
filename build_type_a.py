@@ -42,6 +42,10 @@ CONFIG = {
         "v2_v48_type_a": "77d1a5764be4f882f511ae224b4318751ba87457ee52254d7c8818ff170fc054",
         "v3_v132_type_a": "2155b08474631beb49f9e5546e4973368722deaa633cc2f33a6af64f920892fb",
     },
+    "IMPROVED_OUTPUTS": {
+        "v2_v48_type_a": "ec96553208b59594ac247bde6695258fa4ef6ee1f8b9c1aea24d9a5ee3a137a8",
+        "v3_v132_type_a": "d3346c590ad657c60bfd929eb402ab2192e3917a24e6bddb5cb9c283e34ab157",
+    },
 }
 # ------------------------------------------------------------------------------
 
@@ -162,6 +166,13 @@ def main(argv: list[str] | None = None) -> int:
     )
     if known_label:
         print(f"  Verification : [MATCH] Exact bit-identical match to hardware-verified {known_label}")
+    else:
+        improved_label = next(
+            (k for k, v in CONFIG["IMPROVED_OUTPUTS"].items() if v == report["output_sha256"]),
+            None,
+        )
+        if improved_label:
+            print(f"  Verification : [MATCH] Improved Type A {improved_label} (pending on-camera verification)")
     return 0
 
 
